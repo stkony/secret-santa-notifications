@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#173b30">
+  <meta name="description" content="Уведомления Тайного Санты">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <title>Тайный Санта — уведомления</title>
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;background:radial-gradient(ellipse at top,#285d45,#102b24 68%);color:#faf5e6;font:16px system-ui,sans-serif;display:grid;place-items:center;padding:22px}
+    main{width:min(100%,560px)}
+    header{text-align:center;margin:8px 0 22px}
+    .mark{font-size:42px}
+    h1{font:clamp(34px,8vw,48px) Georgia,serif;color:#f6d999;margin:8px 0}
+    p{line-height:1.55}
+    .muted{color:#b9cbbf;font-size:14px}
+    .card{background:#173b30;border:1px solid #66806b;border-radius:20px;padding:24px;box-shadow:0 12px 35px #0004}
+    label{display:block;margin:12px 0 6px}
+    input{width:100%;padding:14px;border:1px solid #627f70;border-radius:11px;background:#102b24;color:#fff;font:inherit}
+    input:focus{outline:2px solid #efd294}
+    button{width:100%;border:0;border-radius:12px;padding:14px 18px;background:#efd294;color:#17372a;font:700 16px system-ui;cursor:pointer;margin-top:12px}
+    button.secondary{background:#315445;color:#fff}
+    button:disabled{opacity:.55;cursor:wait}
+    .status{margin-top:16px;padding:12px;border-radius:12px;background:#102b24;border:1px solid #466b58;min-height:46px}
+    .status.good{color:#c5f0ce;border-color:#4d8d62}
+    .status.bad{color:#ffb7af;border-color:#9b5550}
+    .steps{padding-left:20px;color:#d8e4d8}
+    .steps li{margin:8px 0}
+    .privacy{border-top:1px solid #66806b;margin-top:18px;padding-top:14px}
+    a{color:#f6d999}
+    .small{font-size:12px;color:#b9cbbf}
+    @media(max-width:480px){.card{padding:18px}}
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="mark">🎅 🎁</div>
+    <h1>Тайный Санта</h1>
+    <p class="muted">Секретные уведомления на рабочем столе Windows</p>
+  </header>
+  <section class="card">
+    <h2>Включить уведомления</h2>
+    <p>Вставь свою личную ссылку из сайта «Тайный Санта». Она нужна, чтобы проверять только твою Тайную почту.</p>
+    <label for="personalLink">Твоя личная ссылка</label>
+    <input id="personalLink" type="url" autocomplete="off" placeholder="https://script.google.com/macros/s/.../exec?id=...">
+    <button id="enableButton">🔔 Разрешить уведомления</button>
+    <button id="stopButton" class="secondary" type="button">Отключить уведомления на этом компьютере</button>
+    <div id="status" class="status" role="status">Проверяем поддержку уведомлений…</div>
+    <p class="small">После включения оставь эту страницу открытой в Chrome. Браузер можно свернуть и работать в других программах. Проверка новых сообщений выполняется примерно раз в 20 секунд; Chrome может замедлять фоновые проверки.</p>
+    <div class="privacy">
+      <strong>🔒 Конфиденциальность</strong>
+      <p class="small">Личная ссылка хранится только в локальном хранилище этого браузера. Страница получает только количество новых сообщений и время последнего сообщения. Текст переписки и имена участников сюда не передаются. Никому не пересылай личную ссылку.</p>
+    </div>
+  </section>
+  <section class="card" style="margin-top:14px">
+    <strong>Как пользоваться</strong>
+    <ol class="steps">
+      <li>Открой основной сайт «Тайный Санта» и скопируй свою личную ссылку.</li>
+      <li>Вставь её в поле выше.</li>
+      <li>Нажми «Разрешить уведомления» и выбери «Разрешить» в Chrome.</li>
+      <li>Оставь эту вкладку открытой. Можно свернуть Chrome.</li>
+    </ol>
+    <p class="small">Уведомления появятся, когда в Тайной почте будет новое входящее сообщение. Содержание сообщения не показывается в уведомлении.</p>
+  </section>
+</main>
+<script>
+(function(){
+  'use strict';
+  const API_URL='https://script.google.com/macros/s/AKfycbxeKWT3ELSyyYeNO49INhvcfYdNoVPhGGWa5K8TuPLPsjTOAJP_S2L2uVFvySeVTKph/exec';
+  const ID_KEY='santa-notify-participant-id';
+  const BASE_KEY='santa-notify-last-seen:';
+  const $=id=>document.getElementById(id);
+  let participantId='';
+  let timer=null;
+  let inFlight=false;
+  let swRegistration=null;
+
+  function status(message,type){
+    const box=$('status');
+    box.textContent=message;
+    box.className='status'+(type?' '+type:'');
+  }
+  function extractId(value){
+    try{
+      const u=new URL(value);
+      if(u.protocol!=='https:'||u.hostname!=='script.google.com')return '';
+      return u.searchParams.get('id')||'';
+    }catch(e){return '';}
+  }
+  function loadSaved(){
+    try{
+      participantId=localStorage.getItem(ID_KEY)||'';
+      if(participantId){
+        $('personalLink').placeholder='Личная ссылка уже сохранена в этом браузере';
+        status('Личная ссылка сохранена. Нажми «Разрешить уведомления», чтобы включить проверку.','good');
+      }
+    }catch(e){}
+  }
+  async function registerWorker(){
+    if(!('serviceWorker' in navigator))throw new Error('Service Worker не поддерживается этим браузером.');
+    swRegistration=await navigator.serviceWorker.register('./sw.js');
+    await navigator.serviceWorker.ready;
+    return swRegistration;
+  }
+  function jsonp(since){
+    return new Promise((resolve,reject)=>{
+      const callbackName='santaNotifyCallback';
+      let script=null;
+      let timeout=null;
+      let finished=false;
+      function cleanup(){
+        if(finished)return;
+        finished=true;
+        if(script)script.remove();
+        if(timeout)clearTimeout(timeout);
+        try{delete window[callbackName];}catch(e){window[callbackName]=undefined;}
+      }
+      window[callbackName]=data=>{cleanup();resolve(data);};
+      const params=new URLSearchParams({
+        api:'notifications',
+        id:participantId,
+        since:String(since),
+        callback:callbackName,
+        _:String(Date.now())
+      });
+      script=document.createElement('script');
+      script.src=API_URL+'?'+params.toString();
+      script.onerror=()=>{cleanup();reject(new Error('Не удалось связаться с сервером Тайного Санты.'));};
+      timeout=setTimeout(()=>{cleanup();reject(new Error('Сервер долго не отвечает.'));},15000);
+      document.head.appendChild(script);
+    });
+  }
+  async function showNewMessage(count){
+    if(!swRegistration)await registerWorker();
+    if(Notification.permission!=='granted')return;
+    const body=count===1?'Тебе пришло новое сообщение в Тайной почте.':'У тебя '+count+' новых сообщений в Тайной почте.';
+    await swRegistration.showNotification('🎅 Тайный Санта', {
+      body:body,
+      icon:'./icon.svg',
+      badge:'./icon.svg',
+      tag:'secret-santa-message',
+      renotify:true,
+      data:{url:location.href}
+    });
+  }
+  async function poll(){
+    if(inFlight||!participantId)return;
+    inFlight=true;
+    try{
+      const key=BASE_KEY+participantId;
+      let lastSeen=0;
+      try{lastSeen=Number(localStorage.getItem(key)||0);}catch(e){}
+      const firstRun=!lastSeen;
+      const result=await jsonp(lastSeen);
+      if(!result||!result.ok)throw new Error((result&&result.error==='invalid_id')?'Личная ссылка не найдена. Проверь её и вставь заново.':'Сервер вернул ошибку.');
+      if(!result.active){
+        status('Жеребьёвка ещё не проведена. Проверка начнётся после её завершения.','good');
+        try{localStorage.setItem(key,String(result.latest||Date.now()));}catch(e){}
+        return;
+      }
+      const latest=Number(result.latest||Date.now());
+      const count=Number(result.newMessages||0);
+      if(firstRun){
+        try{localStorage.setItem(key,String(latest));}catch(e){}
+        status('Уведомления включены. Ждём новые сообщения 🎄','good');
+      }else{
+        if(count>0)await showNewMessage(count);
+        try{localStorage.setItem(key,String(Math.max(lastSeen,latest)));}catch(e){}
+        status(count>0?'Новое сообщение обнаружено! Уведомление отправлено.':'Всё работает. Новых сообщений пока нет.','good');
+      }
+    }catch(e){
+      status(e.message||'Ошибка проверки сообщений.','bad');
+    }finally{
+      inFlight=false;
+    }
+  }
+  function startPolling(){
+    if(timer)clearInterval(timer);
+    poll();
+    timer=setInterval(poll,20000);
+  }
+  async function enable(){
+    const pasted=$('personalLink').value.trim();
+    const pastedId=pasted?extractId(pasted):'';
+    if(pasted&&!pastedId){
+      status('Это не личная ссылка. Скопируй ссылку участника из основного сайта, в ней должен быть параметр ?id=…','bad');
+      return;
+    }
+    if(pastedId)participantId=pastedId;
+    if(!participantId){
+      try{participantId=localStorage.getItem(ID_KEY)||'';}catch(e){}
+    }
+    if(!participantId){
+      status('Сначала вставь свою личную ссылку из основного сайта.','bad');
+      return;
+    }
+    if(!('Notification' in window)){
+      status('Этот браузер не поддерживает системные уведомления.','bad');
+      return;
+    }
+    $('enableButton').disabled=true;
+    try{
+      const permission=await Notification.requestPermission();
+      if(permission!=='granted'){
+        status('Разрешение не выдано. Разреши уведомления для этого сайта в настройках Chrome.','bad');
+        return;
+      }
+      await registerWorker();
+      try{localStorage.setItem(ID_KEY,participantId);}catch(e){}
+      await swRegistration.showNotification('🎅 Тайный Санта', {
+        body:'Уведомления успешно включены!',
+        icon:'./icon.svg',
+        badge:'./icon.svg',
+        tag:'secret-santa-enabled'
+      });
+      startPolling();
+    }catch(e){
+      status(e.message||'Не удалось включить уведомления.','bad');
+    }finally{
+      $('enableButton').disabled=false;
+    }
+  }
+  function stop(){
+    if(timer)clearInterval(timer);
+    timer=null;
+    participantId='';
+    try{
+      const old=localStorage.getItem(ID_KEY);
+      if(old)localStorage.removeItem(BASE_KEY+old);
+      localStorage.removeItem(ID_KEY);
+    }catch(e){}
+    status('Уведомления отключены на этом компьютере.','good');
+  }
+  $('enableButton').addEventListener('click',enable);
+  $('stopButton').addEventListener('click',stop);
+  if('serviceWorker' in navigator){
+    registerWorker().catch(()=>{});
+  }
+  loadSaved();
+  if(participantId&&'Notification' in window&&Notification.permission==='granted'){
+    registerWorker().then(startPolling).catch(e=>status(e.message,'bad'));
+  }
+})();
+</script>
+</body>
+</html>
