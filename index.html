@@ -106,7 +106,7 @@
     await navigator.serviceWorker.ready;
     return swRegistration;
   }
-  function jsonp(since){
+  function jsonp(cursor){
     return new Promise((resolve,reject)=>{
       const callbackName='santaNotifyCallback';
       let script=null;
@@ -123,7 +123,7 @@
       const params=new URLSearchParams({
         api:'notifications',
         id:participantId,
-        since:String(since),
+        cursor:String(cursor),
         callback:callbackName,
         _:String(Date.now())
       });
@@ -159,10 +159,9 @@
       if(!result||!result.ok)throw new Error((result&&result.error==='invalid_id')?'Личная ссылка не найдена. Проверь её и вставь заново.':'Сервер вернул ошибку.');
       if(!result.active){
         status('Жеребьёвка ещё не проведена. Проверка начнётся после её завершения.','good');
-        try{localStorage.setItem(key,String(result.latest||Date.now()));}catch(e){}
         return;
       }
-      const latest=Number(result.latest||Date.now());
+      const latest=Number(result.cursor||1);
       const count=Number(result.newMessages||0);
       if(firstRun){
         try{localStorage.setItem(key,String(latest));}catch(e){}
