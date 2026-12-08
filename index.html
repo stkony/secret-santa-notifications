@@ -72,9 +72,11 @@
   'use strict';
   const API_URL='https://script.google.com/macros/s/AKfycbxeKWT3ELSyyYeNO49INhvcfYdNoVPhGGWa5K8TuPLPsjTOAJP_S2L2uVFvySeVTKph/exec';
   const ID_KEY='santa-notify-participant-id';
+  const URL_KEY='santa-notify-personal-url';
   const BASE_KEY='santa-notify-last-cursor:';
   const $=id=>document.getElementById(id);
   let participantId='';
+  let personalUrl='';
   let timer=null;
   let inFlight=false;
   let swRegistration=null;
@@ -88,15 +90,19 @@
     try{
       const u=new URL(value);
       if(u.protocol!=='https:'||u.hostname!=='script.google.com')return '';
+      if(!u.pathname.startsWith('/macros/s/')||!u.pathname.endsWith('/exec'))return '';
       return u.searchParams.get('id')||'';
     }catch(e){return '';}
   }
   function loadSaved(){
     try{
-      participantId=localStorage.getItem(ID_KEY)||'';
-      if(participantId){
-        $('personalLink').placeholder='Личная ссылка уже сохранена в этом браузере';
-        status('Личная ссылка сохранена. Нажми «Разрешить уведомления», чтобы включить проверку.','good');
+      personalUrl=localStorage.getItem(URL_KEY)||'';
+      participantId=extractId(personalUrl)||localStorage.getItem(ID_KEY)||'';
+      if(personalUrl&&participantId){
+        $('personalLink').value=personalUrl;
+        status('Личная ссылка сохранена. Уведомления могут открывать твой личный кабинет.','good');
+      }else if(participantId){
+        status('Старая настройка найдена. Один раз вставь личную ссылку заново, чтобы переход из уведомления открывал кабинет.','good');
       }
     }catch(e){}
   }
@@ -144,7 +150,7 @@
       badge:'./icon.svg',
       tag:'secret-santa-message',
       renotify:true,
-      data:{url:location.href}
+      data:{openPersonalCabinet:true}
     });
   }
   async function poll(){
@@ -185,22 +191,32 @@
   async function enable(){
     const pasted=$('personalLink').value.trim();
     const pastedId=pasted?extractId(pasted):'';
+
     if(pasted&&!pastedId){
-      status('Это не личная ссылка. Скопируй ссылку участника из основного сайта, в ней должен быть параметр ?id=…','bad');
+      status('Это не личная ссылка. Вставь ссылку участника из основного сайта с параметром ?id=…','bad');
       return;
     }
-    if(pastedId)participantId=pastedId;
-    if(!participantId){
-      try{participantId=localStorage.getItem(ID_KEY)||'';}catch(e){}
+
+    if(pastedId){
+      personalUrl=new URL(pasted).href;
+      participantId=pastedId;
     }
-    if(!participantId){
-      status('Сначала вставь свою личную ссылку из основного сайта.','bad');
+
+    if(!personalUrl){
+      try{personalUrl=localStorage.getItem(URL_KEY)||'';}catch(e){}
+    }
+    if(!participantId)participantId=extractId(personalUrl);
+
+    if(!personalUrl||!participantId){
+      status('Вставь личную ссылку из основного сайта. Она нужна, чтобы уведомление открывало именно твой кабинет.','bad');
       return;
     }
+
     if(!('Notification' in window)){
       status('Этот браузер не поддерживает системные уведомления.','bad');
       return;
     }
+
     $('enableButton').disabled=true;
     try{
       const permission=await Notification.requestPermission();
@@ -208,14 +224,22 @@
         status('Разрешение не выдано. Разреши уведомления для этого сайта в настройках Chrome.','bad');
         return;
       }
+
       await registerWorker();
-      try{localStorage.setItem(ID_KEY,participantId);}catch(e){}
+
+      try{
+        localStorage.setItem(ID_KEY,participantId);
+        localStorage.setItem(URL_KEY,personalUrl);
+      }catch(e){}
+
       await swRegistration.showNotification('🎅 Тайный Санта', {
-        body:'Уведомления успешно включены!',
+        body:'Уведомления включены! Нажми сюда, чтобы открыть свой личный кабинет.',
         icon:'./icon.svg',
         badge:'./icon.svg',
-        tag:'secret-santa-enabled'
+        tag:'secret-santa-enabled',
+        data:{openPersonalCabinet:true}
       });
+
       startPolling();
     }catch(e){
       status(e.message||'Не удалось включить уведомления.','bad');
@@ -231,15 +255,47 @@
       const old=localStorage.getItem(ID_KEY);
       if(old)localStorage.removeItem(BASE_KEY+old);
       localStorage.removeItem(ID_KEY);
+      localStorage.removeItem(URL_KEY);
+      personalUrl='';
     }catch(e){}
     status('Уведомления отключены на этом компьютере.','good');
   }
+  function redirectFromNotificationClick(){
+    const params=new URLSearchParams(location.search);
+    if(params.get('openCabinet')!=='1')return false;
+
+    let target='';
+    try{target=localStorage.getItem(URL_KEY)||'';}catch(e){}
+
+    if(extractId(target)){
+      window.location.replace(target);
+      return true;
+    }
+
+    history.replaceState(null,'',location.pathname);
+    status('Сначала вставь личную ссылку и нажми «Разрешить уведомления» ещё раз.','bad');
+    return false;
+  }
+
+  if('serviceWorker' in navigator){
+    navigator.serviceWorker.addEventListener('message',event=>{
+      if(!event.data||event.data.type!=='OPEN_PERSONAL_CABINET')return;
+      let target='';
+      try{target=localStorage.getItem(URL_KEY)||'';}catch(e){}
+      if(extractId(target))window.location.assign(target);
+      else status('Личная ссылка не найдена. Вставь её заново.','bad');
+    });
+  }
+
   $('enableButton').addEventListener('click',enable);
   $('stopButton').addEventListener('click',stop);
   if('serviceWorker' in navigator){
     registerWorker().catch(()=>{});
   }
   loadSaved();
+
+  if(redirectFromNotificationClick())return;
+
   if(participantId&&'Notification' in window&&Notification.permission==='granted'){
     registerWorker().then(startPolling).catch(e=>status(e.message,'bad'));
   }
