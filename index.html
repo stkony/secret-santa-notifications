@@ -72,7 +72,7 @@
   'use strict';
   const API_URL='https://script.google.com/macros/s/AKfycbxeKWT3ELSyyYeNO49INhvcfYdNoVPhGGWa5K8TuPLPsjTOAJP_S2L2uVFvySeVTKph/exec';
   const ID_KEY='santa-notify-participant-id';
-  const BASE_KEY='santa-notify-last-seen:';
+  const BASE_KEY='santa-notify-last-cursor:';
   const $=id=>document.getElementById(id);
   let participantId='';
   let timer=null;
@@ -152,10 +152,10 @@
     inFlight=true;
     try{
       const key=BASE_KEY+participantId;
-      let lastSeen=0;
-      try{lastSeen=Number(localStorage.getItem(key)||0);}catch(e){}
-      const firstRun=!lastSeen;
-      const result=await jsonp(lastSeen);
+      let lastCursor=0;
+      try{lastCursor=Number(localStorage.getItem(key)||0);}catch(e){}
+      const firstRun=!lastCursor;
+      const result=await jsonp(lastCursor);
       if(!result||!result.ok)throw new Error((result&&result.error==='invalid_id')?'Личная ссылка не найдена. Проверь её и вставь заново.':'Сервер вернул ошибку.');
       if(!result.active){
         status('Жеребьёвка ещё не проведена. Проверка начнётся после её завершения.','good');
@@ -168,7 +168,7 @@
         status('Уведомления включены. Ждём новые сообщения 🎄','good');
       }else{
         if(count>0)await showNewMessage(count);
-        try{localStorage.setItem(key,String(Math.max(lastSeen,latest)));}catch(e){}
+        try{localStorage.setItem(key,String(Math.max(lastCursor,latest)));}catch(e){}
         status(count>0?'Новое сообщение обнаружено! Уведомление отправлено.':'Всё работает. Новых сообщений пока нет.','good');
       }
     }catch(e){
